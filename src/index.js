@@ -8,9 +8,42 @@ export default {
     }
 
     try {
+      // ✅ 1. Special API Handling for Filester.me
+      if (inputUrl.includes("filester.me")) {
+        try {
+          const urlObj = new URL(inputUrl);
+          const pathParts = urlObj.pathname.split('/');
+          const fileSlug = pathParts[pathParts.length - 1];
+          const origin = urlObj.origin;
+
+          // Mimic the generatePublicViewToken() function from their JS
+          const apiRes = await fetch(`${origin}/api/public/view`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/137.0.0.0',
+              'Referer': inputUrl
+            },
+            body: JSON.stringify({ file_slug: fileSlug })
+          });
+
+          if (apiRes.ok) {
+            const tokenData = await apiRes.json();
+            if (tokenData && tokenData.view_url) {
+              // Mimic getCdnUrl() - choosing cache1 for stability
+              const finalStreamUrl = `https://cache1.filester.me${tokenData.view_url}`;
+              return Response.redirect(finalStreamUrl, 302);
+            }
+          }
+        } catch (e) {
+          console.error("Filester API Method Failed, falling back to Regex");
+        }
+      }
+
+      // Standard Fetch for other sites
       const res = await fetch(inputUrl, {
         headers: {
-          "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36",
+          "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/137.0.0.0",
           "Referer": inputUrl
         }
       });
@@ -18,14 +51,8 @@ export default {
       const html = await res.text();
       let match = null;
 
-      // ✅ 1. Special handling for filester.me (Priority)
-      // Matches: https://cache1.filester.me/v/... or similar
-      match = html.match(/https?:\/\/cache\d+\.filester\.me\/v\/[a-zA-Z0-9.\-_|]+/i);
-
       // 2. Match standard <source src="...">
-      if (!match) {
-        match = html.match(/<source[^>]+src="([^"]+\.(mp4|m3u8)[^"]*)"/i);
-      }
+      match = html.match(/<source[^>]+src="([^"]+\.(mp4|m3u8)[^"]*)"/i);
 
       // 3. Fallback: direct URLs
       if (!match) {
@@ -39,25 +66,17 @@ export default {
 
       // ✅ Special handling for febbox.com
       if (!match && inputUrl.includes("febbox.com/share")) {
-        // Try to find iframe with mp4 or player
         match = html.match(/<iframe[^>]+src="([^"]*player[^"]+)"[^>]*>/i);
-
-        // Try to find obfuscated video URLs in JSON or JS inside the page
         if (!match) {
           match = html.match(/(https:\/\/[^"'<>]+\/[^"'<>]+\.mp4[^"'<>]*)/i);
         }
-
-        // Last fallback for febbox-style dynamic embed links
         if (!match) {
           match = html.match(/(https:\/\/[^"'<>]+\/get_file[^"'<>]*)/i);
         }
       }
 
-      // Extract the link from match (Filester regex returns match[0], others return match[1])
-      const finalUrl = match ? (match[1] ? match[1] : match[0]) : null;
-
-      if (finalUrl) {
-        return Response.redirect(finalUrl, 302);
+      if (match && match[1]) {
+        return Response.redirect(match[1], 302);
       }
 
       return new Response("Video not found", { status: 404 });
